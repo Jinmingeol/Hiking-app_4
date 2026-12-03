@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Hiking GPS 오프라인 트래커</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  html, body { width: 100%; height: 100%; background: #0B1220; color: #F8FAFC; overflow: hidden; }
+  .app { display: flex; flex-direction: column; height: 100%; padding: 10px 12px 14px; gap: 8px; }
+
+  .topbar { display: flex; justify-content: space-between; align-items: center; }
+  .title-wrap { display: flex; align-items: center; gap: 8px; }
+  .app-title { font-size: 16px; font-weight: 900; color: #38BDF8; letter-spacing: -0.3px; }
+  .badge { font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: #1E293B; color: #94A3B8; border: 1px solid #334155; }
+  .badge.active { background: rgba(16, 185, 129, 0.18); color: #34D399; border-color: #10B981; }
+  .top-actions { display: flex; gap: 6px; }
+  .mini-btn { background: #1E293B; color: #E2E8F0; border: 1px solid #334155; border-radius: 8px; padding: 6px 9px; font-size: 11px; font-weight: 800; cursor: pointer; }
+  .mini-btn.on { background: #0284C7; border-color: #38BDF8; color: #FFF; }
+
+  .canvas-card { position: relative; flex: 1; min-height: 220px; background: #060B14; border: 1px solid #1E293B; border-radius: 14px; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
+  .hud-overlay { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; pointer-events: none; gap: 6px; }
+  .hud-pill { background: rgba(15, 23, 42, 0.86); border: 1px solid #334155; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; color: #CBD5E1; backdrop-filter: blur(4px); }
+
+  .backtrack-banner {
+    position: absolute; bottom: 8px; left: 8px; right: 8px;
+    background: rgba(2, 132, 199, 0.92); border: 1px solid #38BDF8; border-radius: 10px;
+    padding: 7px 10px; display: none; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 800; color: #FFFFFF;
+  }
+
+  .map-tools { position: absolute; right: 8px; top: 42px; display: flex; flex-direction: column; gap: 6px; }
+  .map-tool-btn { width: 34px; height: 34px; border-radius: 9px; background: rgba(15, 23, 42, 0.9); border: 1px solid #334155; color: #F8FAFC; font-size: 15px; font-weight: 900; cursor: pointer; }
+
+  .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .stat-box { background: #111827; border: 1px solid #1F2937; border-radius: 10px; padding: 7px 8px; }
+  .stat-label { font-size: 10px; font-weight: 700; color: #94A3B8; }
+  .stat-val { font-size: 15px; font-weight: 900; color: #F8FAFC; margin-top: 1px; }
+  .stat-val.accent { color: #34D399; }
+
+  .controls { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }
+  .btn { border: none; border-radius: 12px; padding: 13px 8px; font-size: 14px; font-weight: 900; cursor: pointer; color: #FFF; }
+  .btn-start { background: #059669; }
+  .btn-stop { background: #DC2626; }
+  .btn-sub { background: #1E293B; border: 1px solid #334155; color: #E2E8F0; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="title-wrap">
+      <span class="app-title">⛰️ Hiking GPS</span>
+      <span class="badge" id="statusBadge">대기 중</span>
+    </div>
+    <div class="top-actions">
+      <button class="mini-btn" id="backtrackBtn">🧭 복귀안내</button>
+      <button class="mini-btn" id="batteryBtn">🔋 절전해제</button>
+    </div>
+  </div>
+
+  <div class="canvas-card">
+    <canvas id="trackCanvas"></canvas>
+    <div class="hud-overlay">
+      <div class="hud-pill" id="compassHud">방위: --° (북)</div>
+      <div class="hud-pill" id="gpsHud">GPS: 수신 대기</div>
+    </div>
+    <div class="map-tools">
+      <button class="map-tool-btn" id="zoomInBtn">+</button>
+      <button class="map-tool-btn" id="zoomOutBtn">−</button>
+      <button class="map-tool-btn" id="centerBtn">◎</button>
+    </div>
+    <div class="backtrack-banner" id="backtrackBanner">
+      <span id="backtrackInfo">출발지 복귀 계산 중...</span>
+      <span id="backtrackArrow" style="font-size:18px;">⬆️</span>
+    </div>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat-box">
+      <div class="stat-label">이동 거리</div>
+      <div class="stat-val accent" id="distVal">0.00 km</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">경과 시간</div>
+      <div class="stat-val" id="timeVal">00:00:00</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">현재 고도</div>
+      <div class="stat-val" id="altVal">-- m</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">누적 상승</div>
+      <div class="stat-val" id="gainVal">+0 m</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">현재 속도</div>
+      <div class="stat-val" id="spdVal">0.0 km/h</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">기록 지점</div>
+      <div class="stat-val" id="ptsVal">0 개</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn-start" id="toggleBtn">▶ 산행 시작 (화면꺼짐 지원)</button>
+    <button class="btn btn-sub" id="gpxBtn">💾 GPX</button>
+    <button class="btn btn-sub" id="resetBtn">🗑 초기화</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const hasNative = typeof window.AndroidGPS !== "undefined";
+  let points = [];
+  let isTracking = false;
+  let backtrackMode = false;
+  let headingDeg = 0;
+  let scale = 1.6; // pixels per meter
+  let panX = 0;
+  let panY = 0;
+  let autoCenter = true;
+  let webWatchId = null;
+  let timerId = null;
+
+  const canvas = document.getElementById("trackCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const statusBadge = document.getElementById("statusBadge");
+  const toggleBtn = document.getElementById("toggleBtn");
+  const backtrackBtn = document.getElementById("backtrackBtn");
+  const batteryBtn = document.getElementById("batteryBtn");
+  const backtrackBanner = document.getElementById("backtrackBanner");
+  const backtrackInfo = document.getElementById("backtrackInfo");
+  const backtrackArrow = document.getElementById("backtrackArrow");
+  const compassHud = document.getElementById("compassHud");
+  const gpsHud = document.getElementById("gpsHud");
+
+  const distVal = document.getElementById("distVal");
+  const timeVal = document.getElementById("timeVal");
+  const altVal = document.getElementById("altVal");
+  const gainVal = document.getElementById("gainVal");
+  const spdVal = document.getElementById("spdVal");
+  const ptsVal = document.getElementById("ptsVal");
+
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 +
+              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function bearingDeg(lat1, lon1, lat2, lon2) {
+    const toRad = d => d * Math.PI / 180;
+    const toDeg = r => r * 180 / Math.PI;
+    const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+    const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+              Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
+    return (toDeg(Math.atan2(y, x)) + 360) % 360;
+  }
+
+  function cardinalKo(deg) {
+    const dirs = ["북", "북동", "동", "남동", "남", "남서", "서", "북서"];
+    return dirs[Math.round(deg / 45) % 8];
+  }
+
+  function formatDuration(ms) {
+    if (ms < 0) ms = 0;
+    const totalSec = Math.floor(ms / 1000);
+    const h = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+    const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+    const s = String(totalSec % 60).padStart(2, "0");
+    return `${h}:${m}:${s}`;
+  }
+
+  function saveLocal() {
+    try {
+      localStorage.setItem("hiking_gps_v5_points", JSON.stringify(points));
+    } catch (_) {}
+  }
+
+  function loadLocal() {
+    try {
+      const raw = localStorage.getItem("hiking_gps_v5_points");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) points = parsed;
+      }
+    } catch (_) {}
+  }
+
+  window.syncNativeState = function() {
+    if (!hasNative) return;
+    try {
+      isTracking = Boolean(window.AndroidGPS.isTracking());
+      const raw = window.AndroidGPS.getPointsJson();
+      const nativePts = JSON.parse(raw || "[]");
+      if (Array.isArray(nativePts) && nativePts.length > 0) {
+        points = nativePts;
+        saveLocal();
+      }
+      updateTrackingUI();
+      updateStatsAndDraw();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  window.onNativeGpsPoint = function(jsonStr) {
+    try {
+      const pt = JSON.parse(jsonStr);
+      if (pt && typeof pt.lat === "number") {
+        points.push(pt);
+        saveLocal();
+        updateStatsAndDraw();
+      }
+    } catch (_) {}
+  };
+
+  function updateTrackingUI() {
+    if (isTracking) {
+      statusBadge.textContent = hasNative ? "백그라운드 기록 중" : "웹 기록 중";
+      statusBadge.classList.add("active");
+      toggleBtn.textContent = "⏹ 기록 중지";
+      toggleBtn.className = "btn btn-stop";
+    } else {
+      statusBadge.textContent = "대기 중";
+      statusBadge.classList.remove("active");
+      toggleBtn.textContent = "▶ 산행 시작 (화면꺼짐 지원)";
+      toggleBtn.className = "btn btn-start";
+    }
+  }
+
+  function startTracking() {
+    isTracking = true;
+    updateTrackingUI();
+    if (hasNative) {
+      window.AndroidGPS.startService();
+    } else if ("geolocation" in navigator) {
+      webWatchId = navigator.geolocation.watchPosition(
+        pos => {
+          const c = pos.coords;
+          const pt = {
+            lat: c.latitude,
+            lng: c.longitude,
+            alt: c.altitude || 0,
+            acc: c.accuracy || 0,
+            spd: c.speed || 0,
+            brg: c.heading != null ? c.heading : -1,
+            ts: pos.timestamp || Date.now()
+          };
+          if (points.length > 0) {
+            const last = points[points.length - 1];
+            if (haversineMeters(last.lat, last.lng, pt.lat, pt.lng) < 1.5) return;
+          }
+          points.push(pt);
+          saveLocal();
+          updateStatsAndDraw();
+        },
+        err => {
+          gpsHud.textContent = "GPS 오류: " + err.message;
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+      );
+    }
+  }
+
+  function stopTracking() {
+    isTracking = false;
+    updateTrackingUI();
+    if (hasNative) {
+      window.AndroidGPS.stopService();
+    }
+    if (webWatchId !== null) {
+      navigator.geolocation.clearWatch(webWatchId);
+      webWatchId = null;
+    }
+  }
+
+  toggleBtn.addEventListener("click", () => {
+    if (isTracking) stopTracking();
+    else startTracking();
+  });
+
+  backtrackBtn.addEventListener("click", () => {
+    backtrackMode = !backtrackMode;
+    backtrackBtn.classList.toggle("on", backtrackMode);
+    backtrackBanner.style.display = backtrackMode ? "flex" : "none";
+    updateStatsAndDraw();
+  });
+
+  batteryBtn.addEventListener("click", () => {
+    if (hasNative) {
+      window.AndroidGPS.requestBatteryExemption();
+    } else {
+      alert("설치된 APK 앱에서 누르면 갤럭시 배터리 절전 예외 설정창이 열립니다.");
+    }
+  });
+
+  document.getElementById("zoomInBtn").addEventListener("click", () => { scale = Math.min(20, scale * 1.35); drawMap(); });
+  document.getElementById("zoomOutBtn").addEventListener("click", () => { scale = Math.max(0.05, scale / 1.35); drawMap(); });
+  document.getElementById("centerBtn").addEventListener("click", () => { autoCenter = true; panX = 0; panY = 0; drawMap(); });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    if (!confirm("기록된 경로 데이터를 모두 삭제할까요?")) return;
+    points = [];
+    saveLocal();
+    if (hasNative) window.AndroidGPS.clearPoints();
+    panX = 0;
+    panY = 0;
+    autoCenter = true;
+    updateStatsAndDraw();
+  });
+
+  document.getElementById("gpxBtn").addEventListener("click", () => {
+    if (points.length === 0) {
+      alert("저장할 GPS 기록 지점이 없습니다.");
+      return;
+    }
+    const trkpts = points.map(p => {
+      const iso = new Date(p.ts || Date.now()).toISOString();
+      return `      <trkpt lat="${p.lat}" lon="${p.lng}"><ele>${(p.alt || 0).toFixed(1)}</ele><time>${iso}</time></trkpt>`;
+    }).join("\n");
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="HikingGPS" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>Hiking Track</name><trkseg>\n${trkpts}\n  </trkseg></trk>\n</gpx>`;
+    const blob = new Blob([gpx], { type: "application/gpx+xml" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `hiking_${new Date().toISOString().slice(0, 10)}.gpx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // Touch pan
+  let dragging = false;
+  let lastTouchX = 0;
+  let lastTouchY = 0;
+  canvas.addEventListener("pointerdown", e => {
+    dragging = true;
+    autoCenter = false;
+    lastTouchX = e.clientX;
+    lastTouchY = e.clientY;
+  });
+  window.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    panX += e.clientX - lastTouchX;
+    panY += e.clientY - lastTouchY;
+    lastTouchX = e.clientX;
+    lastTouchY = e.clientY;
+    drawMap();
+  });
+  window.addEventListener("pointerup", () => { dragging = false; });
+
+  // Compass sensor
+  window.addEventListener("deviceorientation", e => {
+    let deg = null;
+    if (typeof e.webkitCompassHeading === "number") {
+      deg = e.webkitCompassHeading;
+    } else if (e.alpha !== null) {
+      deg = (360 - e.alpha) % 360;
+    }
+    if (deg !== null && !Number.isNaN(deg)) {
+      headingDeg = deg;
+      compassHud.textContent = `방위: ${Math.round(headingDeg)}° (${cardinalKo(headingDeg)})`;
+      updateBacktrackBanner();
+      drawMap();
+    }
+  });
+
+  function updateBacktrackBanner() {
+    if (!backtrackMode) return;
+    if (points.length < 2) {
+      backtrackInfo.textContent = "출발지 복귀: 기록 지점 부족";
+      return;
+    }
+    const start = points[0];
+    const curr = points[points.length - 1];
+    const dist = haversineMeters(curr.lat, curr.lng, start.lat, start.lng);
+    const targetBrg = bearingDeg(curr.lat, curr.lng, start.lat, start.lng);
+    const relAngle = (targetBrg - headingDeg + 360) % 360;
+    backtrackInfo.textContent = `출발지 직선 ${dist >= 1000 ? (dist / 1000).toFixed(2) + "km" : Math.round(dist) + "m"} · 방위 ${Math.round(targetBrg)}° (${cardinalKo(targetBrg)})`;
+    backtrackArrow.style.transform = `rotate(${Math.round(relAngle)}deg)`;
+  }
+
+  function updateStatsAndDraw() {
+    let totalDist = 0;
+    let totalGain = 0;
+    for (let i = 1; i < points.length; i++) {
+      const p1 = points[i - 1];
+      const p2 = points[i];
+      totalDist += haversineMeters(p1.lat, p1.lng, p2.lat, p2.lng);
+      const dAlt = (p2.alt || 0) - (p1.alt || 0);
+      if (dAlt > 1.0 && dAlt < 50) totalGain += dAlt;
+    }
+
+    distVal.textContent = `${(totalDist / 1000).toFixed(2)} km`;
+    gainVal.textContent = `+${Math.round(totalGain)} m`;
+    ptsVal.textContent = `${points.length} 개`;
+
+    if (points.length > 0) {
+      const first = points[0];
+      const last = points[points.length - 1];
+      const elapsed = isTracking ? (Date.now() - (first.ts || Date.now())) : ((last.ts || 0) - (first.ts || 0));
+      timeVal.textContent = formatDuration(elapsed);
+      altVal.textContent = `${Math.round(last.alt || 0)} m`;
+      spdVal.textContent = `${((last.spd || 0) * 3.6).toFixed(1)} km/h`;
+      gpsHud.textContent = `GPS 오차: ±${Math.round(last.acc || 0)}m`;
+    } else {
+      timeVal.textContent = "00:00:00";
+      altVal.textContent = "-- m";
+      spdVal.textContent = "0.0 km/h";
+      gpsHud.textContent = "GPS: 수신 대기";
+    }
+
+    updateBacktrackBanner();
+    drawMap();
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawMap();
+  }
+
+  function drawMap() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle grid
+    ctx.strokeStyle = "#111C30";
+    ctx.lineWidth = 1;
+    const step = 40;
+    for (let x = (w / 2) % step; x < w; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (let y = (h / 2) % step; y < h; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+
+    if (points.length === 0) {
+      ctx.fillStyle = "#64748B";
+      ctx.font = "bold 13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("산행 시작을 누르면 오프라인 경로가 그려집니다", w / 2, h / 2);
+      return;
+    }
+
+    const ref = autoCenter ? points[points.length - 1] : points[0];
+    const cosLat = Math.cos(ref.lat * Math.PI / 180);
+    const toXY = pt => {
+      const dxMeters = (pt.lng - ref.lng) * 111320 * cosLat;
+      const dyMeters = (pt.lat - ref.lat) * 110540;
+      return {
+        x: w / 2 + dxMeters * scale + panX,
+        y: h / 2 - dyMeters * scale + panY
+      };
+    };
+
+    // Draw backtrack line if enabled
+    if (backtrackMode && points.length > 1) {
+      const pStart = toXY(points[0]);
+      const pCurr = toXY(points[points.length - 1]);
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = "#38BDF8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pCurr.x, pCurr.y);
+      ctx.lineTo(pStart.x, pStart.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw breadcrumb path
+    ctx.strokeStyle = "#10B981";
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    points.forEach((pt, idx) => {
+      const { x, y } = toXY(pt);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Start point marker
+    const startXY = toXY(points[0]);
+    ctx.fillStyle = "#F59E0B";
+    ctx.beginPath();
+    ctx.arc(startXY.x, startXY.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Current position + heading arrow
+    const currXY = toXY(points[points.length - 1]);
+    ctx.save();
+    ctx.translate(currXY.x, currXY.y);
+    ctx.rotate(headingDeg * Math.PI / 180);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 22, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#38BDF8";
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(7, 8);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-7, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Scale bar
+    const metersBar = Math.max(10, Math.round(60 / scale));
+    const pxBar = metersBar * scale;
+    ctx.strokeStyle = "#94A3B8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(14, h - 16);
+    ctx.lineTo(14 + pxBar, h - 16);
+    ctx.stroke();
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`${metersBar}m`, 14, h - 20);
+  }
+
+  window.addEventListener("resize", resizeCanvas);
+  loadLocal();
+  resizeCanvas();
+  updateStatsAndDraw();
+  if (hasNative) {
+    window.syncNativeState();
+  }
+
+  timerId = setInterval(() => {
+    if (isTracking && points.length > 0) {
+      const elapsed = Date.now() - (points[0].ts || Date.now());
+      timeVal.textContent = formatDuration(elapsed);
+    }
+  }, 1000);
+})();
+</script>
+</body>
+</html>
